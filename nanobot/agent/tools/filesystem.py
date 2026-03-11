@@ -8,18 +8,36 @@ from nanobot.agent.tools.base import Tool
 
 
 def _resolve_path(
-    path: str, workspace: Path | None = None, allowed_dir: Path | None = None
+    path: str,
+    workspace: Path | None = None,
+    allowed_dir: Path | None = None,
+    allowed_dirs: list[Path] | None = None,
 ) -> Path:
     """Resolve path against workspace (if relative) and enforce directory restriction."""
     p = Path(path).expanduser()
     if not p.is_absolute() and workspace:
         p = workspace / p
     resolved = p.resolve()
+    allowed_roots: list[Path] = []
     if allowed_dir:
+        allowed_roots.append(allowed_dir)
+    if allowed_dirs:
+        allowed_roots.extend(allowed_dirs)
+
+    if allowed_roots:
+        allowed = False
         try:
-            resolved.relative_to(allowed_dir.resolve())
-        except ValueError:
-            raise PermissionError(f"Path {path} is outside allowed directory {allowed_dir}")
+            for root in allowed_roots:
+                try:
+                    resolved.relative_to(root.resolve())
+                    allowed = True
+                    break
+                except ValueError:
+                    continue
+        except Exception:
+            allowed = False
+        if not allowed:
+            raise PermissionError(f"Path {path} is outside allowed directories")
     return resolved
 
 
@@ -28,9 +46,15 @@ class ReadFileTool(Tool):
 
     _MAX_CHARS = 128_000  # ~128 KB — prevents OOM from reading huge files into LLM context
 
-    def __init__(self, workspace: Path | None = None, allowed_dir: Path | None = None):
+    def __init__(
+        self,
+        workspace: Path | None = None,
+        allowed_dir: Path | None = None,
+        allowed_dirs: list[Path] | None = None,
+    ):
         self._workspace = workspace
         self._allowed_dir = allowed_dir
+        self._allowed_dirs = allowed_dirs or []
 
     @property
     def name(self) -> str:
@@ -50,7 +74,7 @@ class ReadFileTool(Tool):
 
     async def execute(self, path: str, **kwargs: Any) -> str:
         try:
-            file_path = _resolve_path(path, self._workspace, self._allowed_dir)
+            file_path = _resolve_path(path, self._workspace, self._allowed_dir, self._allowed_dirs)
             if not file_path.exists():
                 return f"Error: File not found: {path}"
             if not file_path.is_file():
